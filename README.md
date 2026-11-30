@@ -8,7 +8,6 @@ The application gives registered users a place to manage personal and academic i
 
 - [Features](#features)
 - [Technology Stack](#technology-stack)
-- [Architecture](#architecture)
 - [Project Structure](#project-structure)
 - [Requirements](#requirements)
 - [Setup and Run](#setup-and-run)
@@ -95,27 +94,6 @@ The application gives registered users a place to manage personal and academic i
 - **python-multipart** parses uploaded image files.
 - **Node.js and npm** install and build the React frontend.
 - **Postman** artifacts are present in the repository; FastAPI's Swagger UI is available at `/docs`.
-
-## Architecture
-
-The browser downloads the React build from FastAPI. React sends same-origin requests to `/api/...`; protected calls include the JWT bearer token. FastAPI validates requests and reads or writes MongoDB. Profile-picture endpoints communicate with Cloudinary.
-
-```mermaid
-flowchart LR
-    Browser[Browser]
-    React[React SPA<br/>Production build]
-    FastAPI[FastAPI on Uvicorn<br/>REST API and static host]
-    Mongo[(MongoDB)]
-    Cloudinary[Cloudinary]
-
-    Browser --> React
-    React -->|Same-origin /api requests<br/>Bearer token when required| FastAPI
-    FastAPI --> Mongo
-    FastAPI -->|Profile image upload/delete| Cloudinary
-    FastAPI -->|Serves index.html and assets| Browser
-```
-
-In the deployed local setup, there is no separate React server: Vite builds into `frontend-react/dist`, and `main.py` serves those assets and the SPA fallback. MongoDB remains a separate required database service.
 
 ## Project Structure
 
