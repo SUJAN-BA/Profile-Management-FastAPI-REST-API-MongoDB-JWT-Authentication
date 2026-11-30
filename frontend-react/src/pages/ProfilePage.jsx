@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Camera, KeyRound, Pencil, Trash2, Upload } from 'lucide-react'
+import { Camera, KeyRound, Pencil, Trash2, Upload, X } from 'lucide-react'
 import LoadingScreen from '../components/LoadingScreen'
 import ProgressIndicator from '../components/ProgressIndicator'
 import ProfileCard from '../components/ProfileCard'
 import Modal from '../components/Modal'
 import InputField from '../components/InputField'
 import { authApi, getApiError, profileApi } from '../services/api'
+import { useNotifications } from '../hooks/useNotifications'
 
 const emptyProfile = {
   name: '',
@@ -27,39 +28,78 @@ const emptyProfile = {
 const hobbies = ['Reading', 'Sports', 'Music', 'Travelling']
 const interests = ['Technology', 'Programming', 'Business', 'Data Science']
 
+function validateProfileDraft(draft) {
+  const requiredFields = [
+    ['name', 'Full name'],
+    ['phone_number', 'Phone number'],
+    ['date_of_birth', 'Date of birth'],
+    ['gender', 'Gender'],
+    ['branch', 'Branch'],
+    ['address', 'Permanent address'],
+  ]
+  const missing = requiredFields
+    .filter(([name]) => !String(draft[name] || '').trim())
+    .map(([, label]) => label)
+
+  if (missing.length) return `Complete the required fields: ${missing.join(', ')}.`
+
+  for (const [field, label] of [['linkedin_url', 'LinkedIn'], ['github_url', 'GitHub']]) {
+    const value = String(draft[field] || '').trim()
+    if (!value) continue
+    try {
+      const url = new URL(value)
+      if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Unsupported URL protocol')
+    } catch {
+      return `Enter a valid ${label} URL.`
+    }
+  }
+
+  return ''
+}
+
 export default function ProfilePage() {
   const location = useLocation()
   const navigate = useNavigate()
+  const { success: notifySuccess, error: notifyError, warning: notifyWarning } = useNotifications()
   const [profile, setProfile] = useState(null)
   const [draft, setDraft] = useState(emptyProfile)
   const [editing, setEditing] = useState(location.state?.edit === true)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
   const [pictureModal, setPictureModal] = useState(false)
+  const [picturePreviewOpen, setPicturePreviewOpen] = useState(false)
   const [passwordModal, setPasswordModal] = useState(false)
   const [pictureFile, setPictureFile] = useState(null)
 
-  const loadProfile = async () => {
+  const loadProfile = useCallback(async () => {
     try {
       const { data } = await profileApi.get()
       setProfile(data)
       setDraft({ ...emptyProfile, ...data })
-      setError('')
     } catch (requestError) {
       if (requestError.response?.status === 404) {
         setProfile(null)
         setDraft(emptyProfile)
       } else {
-        setError(getApiError(requestError))
+        notifyError(getApiError(requestError, 'profile-load'))
       }
     } finally {
       setLoading(false)
     }
-  }
+  }, [notifyError])
 
-  useEffect(() => { loadProfile() }, [])
+  useEffect(() => { loadProfile() }, [loadProfile])
+
+  useEffect(() => {
+    if (!picturePreviewOpen) return undefined
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setPicturePreviewOpen(false)
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [picturePreviewOpen])
 
   const updateField = (event) => {
     const { name, value } = event.target
@@ -75,8 +115,13 @@ export default function ProfilePage() {
 
   const saveProfile = async (event) => {
     event.preventDefault()
+    const validationMessage = validateProfileDraft(draft)
+    if (validationMessage) {
+      notifyWarning(validationMessage)
+      return
+    }
+
     setSaving(true)
-    setError('')
     try {
       const payload = {
         ...draft,
@@ -88,9 +133,9 @@ export default function ProfilePage() {
       setProfile(data)
       setDraft({ ...emptyProfile, ...data })
       setEditing(false)
-      setSuccess('Profile saved successfully.')
+      notifySuccess(profile ? 'Profile updated successfully.' : 'Profile saved successfully.')
     } catch (requestError) {
-      setError(getApiError(requestError))
+      notifyError(getApiError(requestError, 'profile-save'))
     } finally {
       setSaving(false)
     }
@@ -98,27 +143,33 @@ export default function ProfilePage() {
 
   const uploadPicture = async (event) => {
     event.preventDefault()
-    if (!pictureFile) return setError('Select a JPG, PNG, or WebP image.')
-    setError('')
+    if (!pictureFile) return notifyWarning('Choose an image before uploading.')
+    if (!pictureFile.size) return notifyWarning('The selected image is empty.')
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(pictureFile.type)) {
+      return notifyWarning('Unsupported image format. Choose a JPG, PNG, or WebP image.')
+    }
+    if (pictureFile.size > 5 * 1024 * 1024) {
+      return notifyWarning('Image must be 5 MB or smaller.')
+    }
+
     try {
       await profileApi.uploadPicture(pictureFile)
       await loadProfile()
       setPictureModal(false)
       setPictureFile(null)
-      setSuccess('Profile picture uploaded.')
+      notifySuccess(profile?.profile_picture_url ? 'Profile picture updated successfully.' : 'Profile picture uploaded successfully.')
     } catch (requestError) {
-      setError(getApiError(requestError))
+      notifyError(getApiError(requestError, 'picture-upload'))
     }
   }
 
   const deletePicture = async () => {
-    setError('')
     try {
       await profileApi.deletePicture()
       await loadProfile()
-      setSuccess('Profile picture deleted.')
+      notifySuccess('Profile picture deleted successfully.')
     } catch (requestError) {
-      setError(getApiError(requestError))
+      notifyError(getApiError(requestError, 'picture-delete'))
     }
   }
 
@@ -129,15 +180,16 @@ export default function ProfilePage() {
 
   return (
     <div className="profile-page-react">
-      {error && <div className="alert alert-error">{error}</div>}
-      {success && <div className="alert alert-success">{success}</div>}
-
       <AnimatePresence mode="wait">
         {!editing ? (
           <motion.div key="view" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} className="profile-view">
             <section className="profile-hero">
               <div className="profile-avatar">
-                {profile?.profile_picture_url ? <img src={profile.profile_picture_url} alt={profile.name || 'Profile'} /> : <span>{profile?.name?.[0]?.toUpperCase() || 'P'}</span>}
+                {profile?.profile_picture_url ? (
+                  <button className="profile-avatar-preview" type="button" onClick={() => setPicturePreviewOpen(true)} aria-label="Preview profile picture">
+                    <img src={profile.profile_picture_url} alt={profile.name || 'Profile'} />
+                  </button>
+                ) : <span>{profile?.name?.[0]?.toUpperCase() || 'P'}</span>}
                 <button type="button" onClick={() => setPictureModal(true)} aria-label="Update profile picture"><Camera size={16} /></button>
               </div>
               <div className="profile-identity">
@@ -182,7 +234,7 @@ export default function ProfilePage() {
             </div>
           </motion.div>
         ) : (
-          <motion.form key="edit" className="profile-edit" onSubmit={saveProfile} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
+          <motion.form key="edit" className="profile-edit" onSubmit={saveProfile} noValidate initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
             <div className="edit-heading"><div><span className="section-kicker">EDIT PROFILE</span><h1>Update your information</h1></div><button className="button button-ghost" type="button" onClick={() => setEditing(false)}>Cancel</button></div>
             <div className="form-grid">
               <section className="profile-card form-section"><h3>Personal Information</h3>
@@ -217,12 +269,40 @@ export default function ProfilePage() {
         <div className="modal-actions">{profile?.profile_picture_url && <button className="button button-danger" type="button" onClick={deletePicture}><Trash2 size={16} /> Delete</button>}<button className="button button-primary" type="button" onClick={uploadPicture}><Camera size={16} /> Upload</button></div>
       </Modal>
 
+      <AnimatePresence>
+        {picturePreviewOpen && profile?.profile_picture_url && (
+          <motion.div
+            className="picture-preview-backdrop"
+            role="presentation"
+            onMouseDown={(event) => event.target === event.currentTarget && setPicturePreviewOpen(false)}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2 }}
+          >
+            <motion.div
+              className="picture-preview-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${profile.name || 'Profile'} picture preview`}
+              initial={{ opacity: 0, scale: 0.94 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.94 }}
+              transition={{ duration: 0.22, ease: 'easeOut' }}
+            >
+              <button className="picture-preview-close icon-button" type="button" onClick={() => setPicturePreviewOpen(false)} aria-label="Close preview"><X size={20} /></button>
+              <img className="picture-preview-image" src={profile.profile_picture_url} alt={profile.name || 'Profile picture'} />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       <ChangePasswordModal
         open={passwordModal}
         onClose={() => setPasswordModal(false)}
         onSuccess={() => {
           sessionStorage.removeItem('access_token')
-          navigate('/login', { replace: true, state: { message: 'Password changed. Please log in.' } })
+          navigate('/login', { replace: true, state: { message: 'Password changed successfully. Please sign in again.' } })
         }}
       />
     </div>
@@ -231,20 +311,28 @@ export default function ProfilePage() {
 
 function ChangePasswordModal({ open, onClose, onSuccess }) {
   const [form, setForm] = useState({ current_password: '', new_password: '' })
-  const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const { error: notifyError, warning: notifyWarning } = useNotifications()
 
   const submit = async (event) => {
     event.preventDefault()
+    if (!form.current_password || !form.new_password) {
+      notifyWarning('Enter your current and new password.')
+      return
+    }
+    if (form.new_password.length < 8) {
+      notifyWarning('Your new password must be at least 8 characters.')
+      return
+    }
+
     setLoading(true)
-    setError('')
     try {
       await authApi.changePassword(form)
-      onSuccess('Password changed successfully.')
+      onSuccess()
       setForm({ current_password: '', new_password: '' })
       onClose()
     } catch (requestError) {
-      setError(getApiError(requestError))
+      notifyError(getApiError(requestError, 'change-password'))
     } finally {
       setLoading(false)
     }
@@ -252,8 +340,7 @@ function ChangePasswordModal({ open, onClose, onSuccess }) {
 
   return (
     <Modal open={open} title="Change password" onClose={onClose}>
-      {error && <div className="alert alert-error">{error}</div>}
-      <form className="password-modal-form" onSubmit={submit}>
+      <form className="password-modal-form" onSubmit={submit} noValidate>
         <InputField label="Current password" name="current_password" password required value={form.current_password} onChange={(event) => setForm({ ...form, current_password: event.target.value })} />
         <InputField label="New password" name="new_password" password required minLength={8} value={form.new_password} onChange={(event) => setForm({ ...form, new_password: event.target.value })} />
         <button className="button button-primary" type="submit" disabled={loading}>{loading ? 'Changing...' : 'Change Password'}</button>

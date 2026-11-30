@@ -6,28 +6,28 @@ import LoadingScreen from '../components/LoadingScreen'
 import ProgressIndicator from '../components/ProgressIndicator'
 import { profileApi, getApiError } from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import { useNotifications } from '../hooks/useNotifications'
 
 export default function DashboardPage() {
   const { user } = useAuth()
+  const { error: notifyError } = useNotifications()
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
 
   useEffect(() => {
     profileApi.get()
       .then(({ data }) => setProfile(data))
       .catch((requestError) => {
-        if (requestError.response?.status !== 404) setError(getApiError(requestError))
+        if (requestError.response?.status !== 404) notifyError(getApiError(requestError))
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, [notifyError])
 
   if (loading) return <LoadingScreen label="Preparing dashboard..." />
 
   const completion = profile?.completion?.percentage ?? 0
   return (
     <div className="dashboard">
-      {error && <div className="alert alert-error">{error}</div>}
       <motion.section className="welcome-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
         <div>
           <span className="section-kicker">OVERVIEW</span>

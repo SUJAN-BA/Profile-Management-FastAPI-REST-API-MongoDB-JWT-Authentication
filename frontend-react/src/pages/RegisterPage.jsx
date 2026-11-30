@@ -5,23 +5,30 @@ import { ArrowRight } from 'lucide-react'
 import InputField from '../components/InputField'
 import { useAuth } from '../context/AuthContext'
 import { getApiError } from '../services/api'
+import { useNotifications } from '../hooks/useNotifications'
+import { validateCredentials } from '../utils/formValidation'
 
 export default function RegisterPage() {
   const [form, setForm] = useState({ email: '', password: '' })
-  const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const { register } = useAuth()
   const navigate = useNavigate()
+  const { error: notifyError, warning: notifyWarning } = useNotifications()
 
   const submit = async (event) => {
     event.preventDefault()
-    setError('')
+    const validationMessage = validateCredentials(form, true)
+    if (validationMessage) {
+      notifyWarning(validationMessage)
+      return
+    }
+
     setLoading(true)
     try {
       await register(form)
       navigate('/login', { replace: true, state: { message: 'Account created. Please log in.' } })
     } catch (requestError) {
-      setError(getApiError(requestError))
+      notifyError(getApiError(requestError, 'register'))
     } finally {
       setLoading(false)
     }
@@ -32,8 +39,7 @@ export default function RegisterPage() {
       <span className="auth-kicker">GET STARTED</span>
       <h1>Create your account</h1>
       <p className="auth-subtitle">Set up your secure profile workspace.</p>
-      {error && <div className="alert alert-error">{error}</div>}
-      <form className="auth-form" onSubmit={submit}>
+      <form className="auth-form" onSubmit={submit} noValidate>
         <InputField label="Email address" name="email" type="email" value={form.email} autoComplete="email" required onChange={(event) => setForm({ ...form, email: event.target.value })} />
         <InputField label="Password" name="password" password value={form.password} autoComplete="new-password" minLength={8} required onChange={(event) => setForm({ ...form, password: event.target.value })} />
         <button className="button button-primary auth-submit" type="submit" disabled={loading}>
